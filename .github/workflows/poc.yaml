@@ -1,0 +1,131 @@
+---
+name: poc
+on:
+  push:
+    branches: [poc]
+  workflow_dispatch:
+permissions: {}
+env:
+  LANDRUN_VERSION: v0.2.0
+jobs:
+  sandbox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      AQUA_LOG_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: aquaproj/aqua-installer@966f80266c2191b1b85ff936343ebb7b6d5b9ac1 # v4.2.1
+        with:
+          aqua_version: v2.66.1
+      - name: Runner environment
+        run: |
+          set -x
+          uname -a
+          cat /sys/kernel/security/lsm; echo
+          id
+          ls -la /var/run/docker.sock /run/docker.sock || true
+          sudo -n true && echo "passwordless sudo: yes"
+          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns || true
+          ls -la "$RUNNER_TEMP"
+          cat .git/config
+          env | cut -d= -f1 | sort
+      - name: Install landrun
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/landrun-bin
+          cd /tmp/landrun-bin
+          gh release download "$LANDRUN_VERSION" -R zouuup/landrun -p landrun-linux-amd64 -p SHA256SUMS
+          grep ' landrun-linux-amd64$' SHA256SUMS | sha256sum -c -
+          chmod +x landrun-linux-amd64
+          echo "LANDRUN=/tmp/landrun-bin/landrun-linux-amd64" >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: List unix sockets
+        run: |
+          sudo find / -xdev -type s 2>/dev/null > /tmp/all-sockets.txt || true
+          sudo find /run /var/run /tmp -type s 2>/dev/null >> /tmp/all-sockets.txt || true
+          sort -u /tmp/all-sockets.txt | while read -r s; do ls -la "$s"; done
+          # sockets the runner user can write to
+          sort -u /tmp/all-sockets.txt | while read -r s; do [ -w "$s" ] && echo "$s"; done > /tmp/sockets.txt || true
+          echo "writable:"; cat /tmp/sockets.txt
+          ss -xlp | grep '@' | awk '{print $5}' | sed 's/^@//' | sort -u > /tmp/abstract.txt || true
+          echo "abstract:"; cat /tmp/abstract.txt
+      - name: Setup sandbox env
+        run: |
+          set -euo pipefail
+          aqua i -l
+          TF_BIN_DIR=$(dirname "$(aqua which terraform)")
+          echo "TF_BIN_DIR=$TF_BIN_DIR" >> "$GITHUB_ENV"
+          SBX_TMP=$(mktemp -d /tmp/sbx.XXXXXX)
+          echo "SBX_TMP=$SBX_TMP" >> "$GITHUB_ENV"
+          echo "TF_BIN_DIR=$TF_BIN_DIR SBX_TMP=$SBX_TMP"
+          readlink -f "$(command -v terraform)"
+      - name: Landlock ABI (landrun debug log)
+        run: |
+          "$LANDRUN" --log-level debug --rox /usr,/bin,/lib,/lib64 -- /usr/bin/true
+      - name: Escape probes without sandbox
+        run: SOCKET_LIST=/tmp/sockets.txt ABSTRACT_LIST=/tmp/abstract.txt bash scripts/escape.sh "$RUNNER_TEMP" "$GITHUB_WORKSPACE"
+      - name: Escape probes inside sandbox
+        run: |
+          "$LANDRUN" --log-level info --rox /usr,/bin,/lib,/lib64 --ro /etc/ssl,/etc/resolv.conf,/etc/hosts --ro "$GITHUB_WORKSPACE/scripts" \
+            --ro /tmp/sockets.txt,/tmp/abstract.txt --unrestricted-network \
+            --env PATH --env SOCKET_LIST=/tmp/sockets.txt --env ABSTRACT_LIST=/tmp/abstract.txt --env SECRET_LIKE=foo -- \
+            bash "$GITHUB_WORKSPACE/scripts/escape.sh" "$RUNNER_TEMP" "$GITHUB_WORKSPACE"
+      - name: init + plan probe (sandbox)
+        working-directory: tf/probe
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --ro "$GITHUB_WORKSPACE/modules" -- terraform init -input=false -no-color
+          ls -la . .terraform
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --ro "$GITHUB_WORKSPACE/modules" -- \
+            terraform plan -input=false -no-color -var "runner_temp=$RUNNER_TEMP" -var "workspace=$GITHUB_WORKSPACE"
+      - name: plan probe (no sandbox, for comparison)
+        working-directory: tf/probe
+        run: |
+          terraform plan -input=false -no-color -var "runner_temp=$RUNNER_TEMP" -var "workspace=$GITHUB_WORKSPACE"
+      - name: aws provider (sandbox, dummy credentials)
+        working-directory: tf/aws
+        env:
+          AWS_ACCESS_KEY_ID: AKIAIOSFODNN7EXAMPLE
+          AWS_SECRET_ACCESS_KEY: wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY
+          AWS_EC2_METADATA_DISABLED: "true"
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" -- terraform init -input=false -no-color
+          ls -la . .terraform "$SBX_TMP/plugin-cache" || true
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --env AWS_ACCESS_KEY_ID --env AWS_SECRET_ACCESS_KEY --env AWS_EC2_METADATA_DISABLED -- \
+            terraform plan -input=false -no-color || true
+      - name: google provider (sandbox, dummy token)
+        working-directory: tf/google
+        env:
+          GOOGLE_OAUTH_ACCESS_TOKEN: ya29.dummy-token-for-sandbox-poc
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" -- terraform init -input=false -no-color
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --env GOOGLE_OAUTH_ACCESS_TOKEN -- \
+            terraform plan -input=false -no-color || true
+      - name: s3 backend (sandbox, dummy credentials)
+        working-directory: tf/s3backend
+        env:
+          AWS_ACCESS_KEY_ID: AKIAIOSFODNN7EXAMPLE
+          AWS_SECRET_ACCESS_KEY: wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY
+          AWS_EC2_METADATA_DISABLED: "true"
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --env AWS_ACCESS_KEY_ID --env AWS_SECRET_ACCESS_KEY --env AWS_EC2_METADATA_DISABLED -- \
+            terraform init -input=false -no-color || true
+          cat .terraform/terraform.tfstate || true
+      - name: gcs backend (sandbox, dummy token)
+        working-directory: tf/gcsbackend
+        env:
+          GOOGLE_OAUTH_ACCESS_TOKEN: ya29.dummy-token-for-sandbox-poc
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --env GOOGLE_OAUTH_ACCESS_TOKEN -- \
+            terraform init -input=false -no-color || true
+          cat .terraform/terraform.tfstate || true
+      - name: aqua-proxy inside sandbox (terraform via PATH)
+        run: |
+          set -x
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD/tf/probe" --env AQUA_GLOBAL_CONFIG --env AQUA_ROOT_DIR -- terraform version || true
+          AQUA_ROOT=${AQUA_ROOT_DIR:-$HOME/.local/share/aquaproj-aqua}
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD/tf/probe" --rox "$AQUA_ROOT" --ro "$GITHUB_WORKSPACE/aqua.yaml" --env "AQUA_ROOT_DIR=$AQUA_ROOT" -- \
+            bash -c 'cd "$1" && terraform version' _ "$GITHUB_WORKSPACE" || true
