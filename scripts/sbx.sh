@@ -20,14 +20,15 @@ rox_sys=()
 for p in /usr /bin /lib /lib64; do
   [ -e "$p" ] && rox_sys+=(--rox "$p")
 done
+sbx_path=${SBX_PATH:-$TF_BIN_DIR:/usr/local/bin:/usr/bin:/bin}
 set -x
-exec "$LANDRUN" --log-level "${LANDRUN_LOG_LEVEL:-info}" \
+PATH=$sbx_path exec "$LANDRUN" --log-level "${LANDRUN_LOG_LEVEL:-info}" \
   "${rox_sys[@]}" "${ro_etc[@]}" \
   --rox "$TF_BIN_DIR" \
   --ro "$tf_dir" \
   --rwx "$tf_dir/.terraform" \
   --rwx "$SBX_TMP" \
   --unrestricted-network \
-  --env "HOME=$SBX_TMP/home" --env "TMPDIR=$SBX_TMP/tmp" --env "PATH=${SBX_PATH:-$TF_BIN_DIR:/usr/local/bin:/usr/bin:/bin}" \
+  --env "HOME=$SBX_TMP/home" --env "TMPDIR=$SBX_TMP/tmp" --env "PATH=$sbx_path" \
   --env "TF_PLUGIN_CACHE_DIR=$SBX_TMP/plugin-cache" --env CHECKPOINT_DISABLE=1 --env TF_IN_AUTOMATION=1 \
   "${extra[@]}" -- "$@"
