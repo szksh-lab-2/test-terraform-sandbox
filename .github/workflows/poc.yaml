@@ -242,4 +242,4 @@ jobs:
           rm -rf .terraform
           bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --env GIT_TRACE=1 -- terraform init -input=false -no-color 2>&1 | tail -30 || true
           rm -rf .terraform
-          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --rw /dev/null -- terraform init -input=false -no-color
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --rw /dev/null --ro /etc/gitconfig -- terraform init -input=false -no-color
