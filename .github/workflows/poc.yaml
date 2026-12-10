@@ -106,17 +106,20 @@ jobs:
           echo "exit=$?"
           sudo systemctl start docker.socket docker.service
       - name: init + plan probe (sandbox)
+        continue-on-error: true
         working-directory: tf/probe
         run: |
           bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --ro "$GITHUB_WORKSPACE/modules" -- terraform init -input=false -no-color
           ls -la . .terraform
           bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --ro "$GITHUB_WORKSPACE/modules" -- \
-            terraform plan -input=false -no-color -var "runner_temp=$RUNNER_TEMP" -var "workspace=$GITHUB_WORKSPACE"
+            terraform plan -lock=false -input=false -no-color -var "runner_temp=$RUNNER_TEMP" -var "workspace=$GITHUB_WORKSPACE"
       - name: plan probe (no sandbox, for comparison)
+        continue-on-error: true
         working-directory: tf/probe
         run: |
-          terraform plan -input=false -no-color -var "runner_temp=$RUNNER_TEMP" -var "workspace=$GITHUB_WORKSPACE"
+          terraform plan -lock=false -input=false -no-color -var "runner_temp=$RUNNER_TEMP" -var "workspace=$GITHUB_WORKSPACE"
       - name: aws provider (sandbox, dummy credentials)
+        continue-on-error: true
         working-directory: tf/aws
         env:
           AWS_ACCESS_KEY_ID: AKIAIOSFODNN7EXAMPLE
@@ -126,16 +129,18 @@ jobs:
           bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" -- terraform init -input=false -no-color
           ls -la . .terraform "$SBX_TMP/plugin-cache" || true
           bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --env AWS_ACCESS_KEY_ID --env AWS_SECRET_ACCESS_KEY --env AWS_EC2_METADATA_DISABLED -- \
-            terraform plan -input=false -no-color || true
+            terraform plan -lock=false -input=false -no-color || true
       - name: google provider (sandbox, dummy token)
+        continue-on-error: true
         working-directory: tf/google
         env:
           GOOGLE_OAUTH_ACCESS_TOKEN: ya29.dummy-token-for-sandbox-poc
         run: |
           bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" -- terraform init -input=false -no-color
           bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --env GOOGLE_OAUTH_ACCESS_TOKEN -- \
-            terraform plan -input=false -no-color || true
+            terraform plan -lock=false -input=false -no-color || true
       - name: s3 backend (sandbox, dummy credentials)
+        continue-on-error: true
         working-directory: tf/s3backend
         env:
           AWS_ACCESS_KEY_ID: AKIAIOSFODNN7EXAMPLE
@@ -146,6 +151,7 @@ jobs:
             terraform init -input=false -no-color || true
           cat .terraform/terraform.tfstate || true
       - name: gcs backend (sandbox, dummy token)
+        continue-on-error: true
         working-directory: tf/gcsbackend
         env:
           GOOGLE_OAUTH_ACCESS_TOKEN: ya29.dummy-token-for-sandbox-poc
@@ -154,6 +160,7 @@ jobs:
             terraform init -input=false -no-color || true
           cat .terraform/terraform.tfstate || true
       - name: aqua-proxy inside sandbox (terraform via PATH)
+        continue-on-error: true
         run: |
           set -x
           AQUA_ROOT=${AQUA_ROOT_DIR:-$HOME/.local/share/aquaproj-aqua}
