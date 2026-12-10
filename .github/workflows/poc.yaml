@@ -126,8 +126,10 @@ jobs:
           AWS_SECRET_ACCESS_KEY: wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY
           AWS_EC2_METADATA_DISABLED: "true"
         run: |
-          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" -- terraform init -input=false -no-color
+          terraform providers lock -platform=linux_amd64 -no-color
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" -- terraform init -lockfile=readonly -input=false -no-color
           ls -la . .terraform "$SBX_TMP/plugin-cache" || true
+          find .terraform -maxdepth 6 | head -20
           bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --env AWS_ACCESS_KEY_ID --env AWS_SECRET_ACCESS_KEY --env AWS_EC2_METADATA_DISABLED -- \
             terraform plan -lock=false -input=false -no-color || true
       - name: google provider (sandbox, dummy token)
@@ -136,7 +138,8 @@ jobs:
         env:
           GOOGLE_OAUTH_ACCESS_TOKEN: ya29.dummy-token-for-sandbox-poc
         run: |
-          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" -- terraform init -input=false -no-color
+          terraform providers lock -platform=linux_amd64 -no-color
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" -- terraform init -lockfile=readonly -input=false -no-color
           bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --env GOOGLE_OAUTH_ACCESS_TOKEN -- \
             terraform plan -lock=false -input=false -no-color || true
       - name: s3 backend (sandbox, dummy credentials)
@@ -168,3 +171,51 @@ jobs:
           bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD/tf/probe" -- terraform version || true
           bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD/tf/probe" --rox "$AQUA_ROOT" --ro "$GITHUB_WORKSPACE/aqua.yaml" --env "AQUA_ROOT_DIR=$AQUA_ROOT" -- \
             bash -c 'cd "$1" && terraform version' _ "$GITHUB_WORKSPACE" || true
+      - name: terraform as a dedicated user (aws, dummy credentials)
+        continue-on-error: true
+        working-directory: tf/aws
+        env:
+          AWS_ACCESS_KEY_ID: AKIAIOSFODNN7EXAMPLE
+          AWS_SECRET_ACCESS_KEY: wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY
+          AWS_EC2_METADATA_DISABLED: "true"
+        run: |
+          set -x
+          id tfsbx
+          sudo setfacl -m u:tfsbx:x /home/runner
+          sudo chown -R tfsbx "$PWD/.terraform" "$SBX_TMP"
+          sudo -u tfsbx -- env "SBX_TMP=$SBX_TMP" "TF_BIN_DIR=$TF_BIN_DIR" "LANDRUN=$LANDRUN" "AWS_ACCESS_KEY_ID=$AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY" AWS_EC2_METADATA_DISABLED=true \
+            bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --env AWS_ACCESS_KEY_ID --env AWS_SECRET_ACCESS_KEY --env AWS_EC2_METADATA_DISABLED -- \
+            terraform plan -lock=false -input=false -no-color
+          sudo chown -R runner "$PWD/.terraform" "$SBX_TMP"
+      - name: tflint (no sandbox, for comparison)
+        continue-on-error: true
+        working-directory: tf/tflint
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          tflint --init
+          tflint --call-module-type=all || true
+      - name: tflint (sandbox)
+        continue-on-error: true
+        working-directory: tf/tflint
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          d=$(dirname "$(aqua which tflint)")
+          export SBX_PATH="$d:/usr/bin:/bin"
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --rox "$d" --env GITHUB_TOKEN -- tflint --init
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --rox "$d" -- tflint --call-module-type=all || true
+      - name: trivy (sandbox)
+        continue-on-error: true
+        working-directory: tf/tflint
+        run: |
+          d=$(dirname "$(aqua which trivy)")
+          export SBX_PATH="$d:/usr/bin:/bin"
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --rox "$d" -- trivy config --exit-code 1 . || true
+      - name: conftest (sandbox)
+        continue-on-error: true
+        working-directory: tf/tflint
+        run: |
+          d=$(dirname "$(aqua which conftest)")
+          export SBX_PATH="$d:/usr/bin:/bin"
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --rox "$d" --ro "$GITHUB_WORKSPACE/policy" -- conftest test --no-color -p "$GITHUB_WORKSPACE/policy" main.tf || true
