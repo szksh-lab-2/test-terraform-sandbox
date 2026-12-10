@@ -57,7 +57,7 @@ jobs:
       - name: Setup sandbox env
         run: |
           set -euo pipefail
-          aqua i -l
+          aqua i
           TF_BIN_DIR=$(dirname "$(aqua which terraform)")
           echo "TF_BIN_DIR=$TF_BIN_DIR" >> "$GITHUB_ENV"
           SBX_TMP=$(mktemp -d /tmp/sbx.XXXXXX)
@@ -75,6 +75,36 @@ jobs:
             --ro /tmp/sockets.txt,/tmp/abstract.txt --unrestricted-network \
             --env PATH --env SOCKET_LIST=/tmp/sockets.txt --env ABSTRACT_LIST=/tmp/abstract.txt --env SECRET_LIKE=foo -- \
             bash "$GITHUB_WORKSPACE/scripts/escape.sh" "$RUNNER_TEMP" "$GITHUB_WORKSPACE"
+      - name: Escape via user systemd inside sandbox
+        shell: bash {0}
+        run: |
+          "$LANDRUN" --log-level info --rox /usr,/bin,/lib,/lib64 --unrestricted-network \
+            --env PATH --env "XDG_RUNTIME_DIR=/run/user/$(id -u)" --env "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" -- \
+            systemd-run --user --pipe --wait --quiet bash -c "ls $RUNNER_TEMP; cat /proc/1/cmdline | head -c 100; echo; id"
+          echo "exit=$?"
+      - name: Sandbox as a dedicated user
+        shell: bash {0}
+        run: |
+          set -x
+          sudo useradd --system --no-create-home --shell /usr/sbin/nologin tfsbx
+          ls -ld /home/runner /home/runner/work "$GITHUB_WORKSPACE" /run/user/1001
+          cp scripts/escape.sh /tmp/escape.sh && chmod 755 /tmp/escape.sh
+          chmod 644 /tmp/sockets.txt /tmp/abstract.txt
+          sudo -u tfsbx -- "$LANDRUN" --log-level info --rox /usr,/bin,/lib,/lib64 --ro /etc/ssl,/etc/resolv.conf,/etc/hosts --ro /tmp/escape.sh \
+            --ro /tmp/sockets.txt,/tmp/abstract.txt --unrestricted-network \
+            --env PATH=/usr/bin:/bin --env SOCKET_LIST=/tmp/sockets.txt --env ABSTRACT_LIST=/tmp/abstract.txt \
+            --env XDG_RUNTIME_DIR=/run/user/1001 --env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus -- \
+            bash -c 'bash /tmp/escape.sh "$1" "$2"; systemd-run --user --pipe --wait --quiet id; echo "systemd-run exit=$?"' _ "$RUNNER_TEMP" "$GITHUB_WORKSPACE"
+      - name: Stop docker and probe docker.sock
+        shell: bash {0}
+        run: |
+          set -x
+          sudo systemctl stop docker.socket docker.service
+          ls -la /var/run/docker.sock
+          "$LANDRUN" --rox /usr,/bin,/lib,/lib64 --unrestricted-network --env PATH -- \
+            curl -sS --max-time 5 --unix-socket /var/run/docker.sock http://localhost/version
+          echo "exit=$?"
+          sudo systemctl start docker.socket docker.service
       - name: init + plan probe (sandbox)
         working-directory: tf/probe
         run: |
