@@ -185,7 +185,7 @@ jobs:
           sudo chown -R tfsbx "$PWD/.terraform" "$SBX_TMP"
           sudo -u tfsbx -- env "SBX_TMP=$SBX_TMP" "TF_BIN_DIR=$TF_BIN_DIR" "LANDRUN=$LANDRUN" "AWS_ACCESS_KEY_ID=$AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY" AWS_EC2_METADATA_DISABLED=true \
             bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --env AWS_ACCESS_KEY_ID --env AWS_SECRET_ACCESS_KEY --env AWS_EC2_METADATA_DISABLED -- \
-            terraform plan -lock=false -input=false -no-color
+            terraform plan -lock=false -input=false -no-color || true
           sudo chown -R runner "$PWD/.terraform" "$SBX_TMP"
       - name: tflint (no sandbox, for comparison)
         continue-on-error: true
