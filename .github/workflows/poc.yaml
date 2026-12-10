@@ -125,7 +125,8 @@ jobs:
       - name: aqua-proxy inside sandbox (terraform via PATH)
         run: |
           set -x
-          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD/tf/probe" --env AQUA_GLOBAL_CONFIG --env AQUA_ROOT_DIR -- terraform version || true
           AQUA_ROOT=${AQUA_ROOT_DIR:-$HOME/.local/share/aquaproj-aqua}
+          export SBX_PATH="$AQUA_ROOT/bin:/usr/bin:/bin"
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD/tf/probe" -- terraform version || true
           bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD/tf/probe" --rox "$AQUA_ROOT" --ro "$GITHUB_WORKSPACE/aqua.yaml" --env "AQUA_ROOT_DIR=$AQUA_ROOT" -- \
             bash -c 'cd "$1" && terraform version' _ "$GITHUB_WORKSPACE" || true

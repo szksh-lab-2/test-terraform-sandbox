@@ -28,6 +28,6 @@ exec "$LANDRUN" --log-level "${LANDRUN_LOG_LEVEL:-info}" \
   --rwx "$tf_dir/.terraform" \
   --rwx "$SBX_TMP" \
   --unrestricted-network \
-  --env "HOME=$SBX_TMP/home" --env "TMPDIR=$SBX_TMP/tmp" --env PATH \
+  --env "HOME=$SBX_TMP/home" --env "TMPDIR=$SBX_TMP/tmp" --env "PATH=${SBX_PATH:-$TF_BIN_DIR:/usr/local/bin:/usr/bin:/bin}" \
   --env "TF_PLUGIN_CACHE_DIR=$SBX_TMP/plugin-cache" --env CHECKPOINT_DISABLE=1 --env TF_IN_AUTOMATION=1 \
   "${extra[@]}" -- "$@"
