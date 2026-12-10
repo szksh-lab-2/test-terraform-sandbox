@@ -235,3 +235,11 @@ jobs:
         working-directory: tf/gitmodule
         run: |
           bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" -- terraform init -input=false -no-color
+      - name: git module inside the sandbox (with /dev/null and GIT_TRACE)
+        continue-on-error: true
+        working-directory: tf/gitmodule
+        run: |
+          rm -rf .terraform
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --env GIT_TRACE=1 -- terraform init -input=false -no-color 2>&1 | tail -30 || true
+          rm -rf .terraform
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --rw /dev/null -- terraform init -input=false -no-color
