@@ -44,10 +44,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - name: List unix sockets
+        shell: bash {0}
         run: |
           sudo find / -xdev -type s 2>/dev/null > /tmp/all-sockets.txt || true
           sudo find /run /var/run /tmp -type s 2>/dev/null >> /tmp/all-sockets.txt || true
-          sort -u /tmp/all-sockets.txt | while read -r s; do ls -la "$s"; done
+          sort -u /tmp/all-sockets.txt | while read -r s; do sudo ls -la "$s"; done
           # sockets the runner user can write to
           sort -u /tmp/all-sockets.txt | while read -r s; do [ -w "$s" ] && echo "$s"; done > /tmp/sockets.txt || true
           echo "writable:"; cat /tmp/sockets.txt
