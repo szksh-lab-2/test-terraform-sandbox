@@ -243,3 +243,36 @@ jobs:
           bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --env GIT_TRACE=1 -- terraform init -input=false -no-color 2>&1 | tail -30 || true
           rm -rf .terraform
           bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --rw /dev/null --ro /etc/gitconfig -- terraform init -input=false -no-color
+      - name: providers lock / init outside the sandbox with a provider (does it evaluate file()?)
+        continue-on-error: true
+        working-directory: tf/lockprobe
+        run: |
+          echo us-east-1 > /tmp/sentinel-lock.txt
+          echo x > /tmp/sentinel-lock2.txt
+          strace -f -e trace=openat -o /tmp/strace-lock.txt terraform providers lock -platform=linux_amd64 -no-color
+          echo "sentinel opened by providers lock:"; grep -c sentinel-lock /tmp/strace-lock.txt || true
+          strace -f -e trace=openat -o /tmp/strace-init2.txt terraform init -lockfile=readonly -input=false -no-color
+          echo "sentinel opened by init (with provider):"; grep -c sentinel-lock /tmp/strace-init2.txt || true
+          rm -rf .terraform
+      - name: plan -out and show -json inside the sandbox
+        continue-on-error: true
+        working-directory: tf/probe
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --ro "$GITHUB_WORKSPACE/modules" -- \
+            terraform plan -lock=false -input=false -no-color -out "$SBX_TMP/tfplan.binary" -var "runner_temp=$RUNNER_TEMP" -var "workspace=$GITHUB_WORKSPACE" >/dev/null
+          ls -la "$SBX_TMP/tfplan.binary"
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --ro "$GITHUB_WORKSPACE/modules" -- \
+            terraform show -json "$SBX_TMP/tfplan.binary" | head -c 300; echo
+      - name: root-owned world-writable sockets as the dedicated user
+        continue-on-error: true
+        shell: bash {0}
+        run: |
+          s() { echo "::group::$1"; shift; sudo -u tfsbx -- "$LANDRUN" --rox /usr,/bin,/lib,/lib64 --ro /etc --unrestricted-network --env PATH=/usr/bin:/bin -- "$@" 2>&1 | head -c 1500; echo "exit=${PIPESTATUS[0]}"; echo "::endgroup::"; }
+          s "systemd-run --system" systemd-run --system --pipe --wait --quiet id
+          s "systemctl start (system)" systemctl start --no-ask-password docker.service
+          s "busctl call StartTransientUnit" busctl call --system org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager StartUnit ss docker.service replace
+          s "snap install" snap install --no-wait hello-world
+          s "pkcheck (polkit)" pkcheck --action-id org.freedesktop.systemd1.manage-units --process $$ 
+          s "loginctl" loginctl list-sessions --no-pager
+          s "varlink io.systemd.Manager" varlinkctl call /run/systemd/io.systemd.Manager io.systemd.Manager.Describe '{}'
+          s "machinectl shell" machinectl shell --uid=0 .host /usr/bin/id
