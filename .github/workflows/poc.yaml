@@ -219,3 +219,19 @@ jobs:
           d=$(dirname "$(aqua which conftest)")
           export SBX_PATH="$d:/usr/bin:/bin"
           bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" --rox "$d" --ro "$GITHUB_WORKSPACE/policy" -- conftest test --no-color -p "$GITHUB_WORKSPACE/policy" main.tf || true
+      - name: terraform get outside the sandbox (does it evaluate file()?)
+        continue-on-error: true
+        working-directory: tf/gitmodule
+        run: |
+          echo sentinel > /tmp/sentinel-get.txt
+          sudo apt-get install -y -qq strace >/dev/null
+          strace -f -e trace=openat -o /tmp/strace-get.txt terraform get -no-color
+          echo "sentinel opened by terraform get:"; grep -c sentinel-get /tmp/strace-get.txt || true
+          strace -f -e trace=openat -o /tmp/strace-init.txt terraform init -backend=false -no-color
+          echo "sentinel opened by terraform init -backend=false:"; grep -c sentinel-get /tmp/strace-init.txt || true
+          rm -rf .terraform
+      - name: git module inside the sandbox
+        continue-on-error: true
+        working-directory: tf/gitmodule
+        run: |
+          bash "$GITHUB_WORKSPACE/scripts/sbx.sh" "$PWD" -- terraform init -input=false -no-color
